@@ -41,6 +41,20 @@ const emptyTestCase = {
   expected_output: "",
 };
 
+// Normalize category values so API formatting differences do not
+// silently hide test cases from the category filter.
+function normalizeCategory(category) {
+  return String(category ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+}
+
+// IDs may arrive as numbers or strings depending on the API response.
+function sameId(first, second) {
+  return String(first) === String(second);
+}
+
 function Modal({ title, onClose, children }) {
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
@@ -54,6 +68,7 @@ function Modal({ title, onClose, children }) {
             className="icon-button"
             onClick={onClose}
             aria-label="Close"
+            type="button"
           >
             <X size={19} />
           </button>
@@ -76,7 +91,10 @@ function DatasetForm({ onSubmit, loading, onCancel }) {
       className="dataset-form"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(form);
+        onSubmit({
+          name: form.name.trim(),
+          description: form.description.trim(),
+        });
       }}
     >
       <label>
@@ -112,7 +130,12 @@ function DatasetForm({ onSubmit, loading, onCancel }) {
         >
           Cancel
         </button>
-        <button className="primary-button" disabled={loading}>
+
+        <button
+          type="submit"
+          className="primary-button"
+          disabled={loading}
+        >
           <Plus size={16} />
           {loading ? "Creating..." : "Create dataset"}
         </button>
@@ -133,7 +156,15 @@ function TestCaseForm({ onSubmit, loading, onCancel }) {
       className="dataset-form"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(form);
+
+        onSubmit({
+          ...form,
+          name: form.name.trim(),
+          description: form.description.trim(),
+          expected_prompt: form.expected_prompt.trim(),
+          expected_output: form.expected_output.trim(),
+          category: normalizeCategory(form.category),
+        });
       }}
     >
       <label>
@@ -182,7 +213,9 @@ function TestCaseForm({ onSubmit, loading, onCancel }) {
           maxLength={5000}
           rows={3}
           value={form.expected_prompt}
-          onChange={(event) => update("expected_prompt", event.target.value)}
+          onChange={(event) =>
+            update("expected_prompt", event.target.value)
+          }
           placeholder="Enter the prompt sent to the agent..."
         />
       </label>
@@ -194,7 +227,9 @@ function TestCaseForm({ onSubmit, loading, onCancel }) {
           maxLength={5000}
           rows={3}
           value={form.expected_output}
-          onChange={(event) => update("expected_output", event.target.value)}
+          onChange={(event) =>
+            update("expected_output", event.target.value)
+          }
           placeholder="Enter the expected response..."
         />
       </label>
@@ -207,12 +242,66 @@ function TestCaseForm({ onSubmit, loading, onCancel }) {
         >
           Cancel
         </button>
-        <button className="primary-button" disabled={loading}>
+
+        <button
+          type="submit"
+          className="primary-button"
+          disabled={loading}
+        >
           <FilePlus2 size={16} />
           {loading ? "Creating..." : "Create test case"}
         </button>
       </div>
     </form>
+  );
+}
+
+function TestCaseCard({
+  testCase,
+  assigned,
+  onAdd,
+  adding,
+}) {
+  return (
+    <article className="library-case" key={testCase.id}>
+      <div className="assigned-case-info">
+        <div className="assigned-case-title">
+          <strong>{testCase.name}</strong>
+
+          <span className="category-chip">
+            {normalizeCategory(testCase.category).replaceAll("_", " ")}
+          </span>
+        </div>
+
+        <p>{testCase.description}</p>
+
+        <span className="case-id">
+          Test case #{testCase.id}
+        </span>
+      </div>
+
+      {assigned ? (
+        <button
+          type="button"
+          className="secondary-button add-case-button"
+          disabled
+          title="This test case is already assigned to this dataset"
+        >
+          <Check size={15} />
+          Already assigned
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="secondary-button add-case-button"
+          disabled={adding}
+          onClick={() => onAdd(testCase.id)}
+        >
+          <Plus size={15} />
+          Add
+        </button>
+      )}
+    </article>
   );
 }
 
@@ -234,43 +323,72 @@ export default function Datasets() {
     queryFn: async () => (await api.get("/test-cases/")).data,
   });
 
-  const datasets = datasetsQuery.data ?? [];
-  const testCases = testCasesQuery.data ?? [];
+  const datasets = Array.isArray(datasetsQuery.data)
+    ? datasetsQuery.data
+    : [];
+
+  const testCases = Array.isArray(testCasesQuery.data)
+    ? testCasesQuery.data
+    : [];
 
   const selectedDataset = datasets.find(
-    (dataset) => dataset.id === selectedId
+    (dataset) => sameId(dataset.id, selectedId)
   );
 
   const filteredDatasets = useMemo(() => {
     const term = search.trim().toLowerCase();
 
     return datasets.filter((dataset) =>
-      `${dataset.name} ${dataset.description}`.toLowerCase().includes(term)
+      `${dataset.name} ${dataset.description}`
+        .toLowerCase()
+        .includes(term)
     );
   }, [datasets, search]);
 
-  const assignedIds = new Set(selectedDataset?.test_case_ids ?? []);
+  const assignedIds = new Set(
+    (selectedDataset?.test_case_ids ?? []).map(String)
+  );
 
-  const availableCases = testCases.filter((testCase) => {
-    const matchesCategory =
-      categoryFilter === "all" || testCase.category === categoryFilter;
+  // Important: Do not remove assigned cases from this list.
+  // The category filter should display the entire matching library.
+  const filteredTestCases = useMemo(() => {
+    return testCases.filter((testCase) => {
+      if (categoryFilter === "all") {
+        return true;
+      }
 
-    return matchesCategory && !assignedIds.has(testCase.id);
-  });
+      return (
+        normalizeCategory(testCase.category) ===
+        normalizeCategory(categoryFilter)
+      );
+    });
+  }, [testCases, categoryFilter]);
 
-  const invalidateData = () => {
-    queryClient.invalidateQueries({ queryKey: ["datasets"] });
-    queryClient.invalidateQueries({ queryKey: ["test-cases"] });
+  const assignedCases = testCases.filter((testCase) =>
+    assignedIds.has(String(testCase.id))
+  );
+
+  const invalidateData = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["datasets"] }),
+      queryClient.invalidateQueries({ queryKey: ["test-cases"] }),
+    ]);
   };
 
   const createDataset = useMutation({
-    mutationFn: async (data) => (await api.post("/datasets/", data)).data,
-    onSuccess: (dataset) => {
-      invalidateData();
+    mutationFn: async (data) =>
+      (await api.post("/datasets/", data)).data,
+
+    onSuccess: async (dataset) => {
+      await invalidateData();
+
       setSelectedId(dataset.id);
+      setCategoryFilter("all");
       setModal(null);
+
       toast.success("Dataset created successfully");
     },
+
     onError: (error) => toast.error(getApiError(error)),
   });
 
@@ -279,33 +397,41 @@ export default function Datasets() {
       await api.delete(`/datasets/${datasetId}`);
       return datasetId;
     },
+
     onSuccess: async (deletedId) => {
-      if (selectedId === deletedId) {
+      if (sameId(selectedId, deletedId)) {
         setSelectedId(null);
       }
 
-      await queryClient.invalidateQueries({ queryKey: ["datasets"] });
-      await queryClient.invalidateQueries({ queryKey: ["test-cases"] });
+      await invalidateData();
 
       toast.success("Dataset deleted successfully");
     },
-    onError: (error) => {
-      toast.error(getApiError(error));
-    },
+
+    onError: (error) => toast.error(getApiError(error)),
   });
 
   const createTestCase = useMutation({
-    mutationFn: async (data) => (await api.post("/test-cases/", data)).data,
-    onSuccess: async (testCase) => {
-      await queryClient.invalidateQueries({ queryKey: ["test-cases"] });
+    mutationFn: async (data) =>
+      (await api.post("/test-cases/", data)).data,
 
+    onSuccess: async (testCase) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["test-cases"],
+      });
+
+      // Preserve the existing behaviour: a newly created case is
+      // automatically assigned when a dataset is selected.
       if (selectedId !== null) {
         try {
           await api.post(
             `/datasets/${selectedId}/test-cases/${testCase.id}`
           );
 
-          await queryClient.invalidateQueries({ queryKey: ["datasets"] });
+          await queryClient.invalidateQueries({
+            queryKey: ["datasets"],
+          });
+
           toast.success("Test case created and added to dataset");
         } catch (error) {
           toast.error(
@@ -318,6 +444,7 @@ export default function Datasets() {
 
       setModal(null);
     },
+
     onError: (error) => toast.error(getApiError(error)),
   });
 
@@ -328,10 +455,12 @@ export default function Datasets() {
           `/datasets/${selectedId}/test-cases/${testCaseId}`
         )
       ).data,
-    onSuccess: () => {
-      invalidateData();
+
+    onSuccess: async () => {
+      await invalidateData();
       toast.success("Test case added to dataset");
     },
+
     onError: (error) => toast.error(getApiError(error)),
   });
 
@@ -342,24 +471,44 @@ export default function Datasets() {
           `/datasets/${selectedId}/test-cases/${testCaseId}`
         )
       ).data,
-    onSuccess: () => {
-      invalidateData();
+
+    onSuccess: async () => {
+      await invalidateData();
       toast.success("Test case removed from dataset");
     },
+
     onError: (error) => toast.error(getApiError(error)),
   });
 
   function handleDeleteDataset(dataset) {
     const confirmed = window.confirm(
       `Delete "${dataset.name}"?\n\n` +
-      "Its evaluation history and dataset associations will be deleted. " +
-      "The reusable test cases will remain in your library. " +
-      "This action cannot be undone."
+        "Its evaluation history and dataset associations will be deleted. " +
+        "The reusable test cases will remain in your library. " +
+        "This action cannot be undone."
     );
 
     if (confirmed) {
       deleteDataset.mutate(dataset.id);
     }
+  }
+
+  function handleRemoveTestCase(testCase) {
+    const confirmed = window.confirm(
+      `Remove "${testCase.name}" from this dataset?\n\n` +
+        "The test case will remain in your library."
+    );
+
+    if (confirmed) {
+      removeTestCase.mutate(testCase.id);
+    }
+  }
+
+  async function refreshData() {
+    await Promise.all([
+      datasetsQuery.refetch(),
+      testCasesQuery.refetch(),
+    ]);
   }
 
   if (datasetsQuery.isLoading || testCasesQuery.isLoading) {
@@ -395,12 +544,10 @@ export default function Datasets() {
 
           <button
             className="secondary-button"
-            onClick={() => {
-              datasetsQuery.refetch();
-              testCasesQuery.refetch();
-            }}
+            onClick={refreshData}
           >
-            <RefreshCw size={16} /> Retry
+            <RefreshCw size={16} />
+            Retry
           </button>
         </div>
 
@@ -423,26 +570,29 @@ export default function Datasets() {
             <span className="status-dot" />
             EVALUATION WORKSPACE
           </div>
+
           <h1>Dataset Management</h1>
-          <p>Build, organize, and manage your agent evaluation datasets.</p>
+
+          <p>
+            Build, organize, and manage your agent evaluation datasets.
+          </p>
         </div>
 
         <div className="dataset-heading-actions">
           <button
             className="secondary-button"
-            onClick={() => {
-              datasetsQuery.refetch();
-              testCasesQuery.refetch();
-            }}
+            onClick={refreshData}
           >
-            <RefreshCw size={16} /> Refresh
+            <RefreshCw size={16} />
+            Refresh
           </button>
 
           <button
             className="primary-button"
             onClick={() => setModal("dataset")}
           >
-            <FolderPlus size={16} /> New dataset
+            <FolderPlus size={16} />
+            New dataset
           </button>
         </div>
       </section>
@@ -480,11 +630,13 @@ export default function Datasets() {
               <h2>Your datasets</h2>
               <p>{datasets.length} datasets in your workspace</p>
             </div>
+
             <Database size={19} className="muted-icon" />
           </div>
 
           <div className="dataset-search">
             <Search size={16} />
+
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -498,9 +650,12 @@ export default function Datasets() {
               <button
                 key={dataset.id}
                 className={`dataset-list-item ${
-                  selectedId === dataset.id ? "active" : ""
+                  sameId(selectedId, dataset.id) ? "active" : ""
                 }`}
-                onClick={() => setSelectedId(dataset.id)}
+                onClick={() => {
+                  setSelectedId(dataset.id);
+                  setCategoryFilter("all");
+                }}
               >
                 <div className="dataset-list-icon">
                   <Database size={18} />
@@ -532,6 +687,7 @@ export default function Datasets() {
             <div className="empty-state dataset-select-empty">
               <Database size={30} />
               <strong>Select a dataset</strong>
+
               <span>
                 Choose a dataset from the list to manage its test cases.
               </span>
@@ -540,7 +696,8 @@ export default function Datasets() {
                 className="primary-button"
                 onClick={() => setModal("dataset")}
               >
-                <Plus size={16} /> Create dataset
+                <Plus size={16} />
+                Create dataset
               </button>
             </div>
           ) : (
@@ -550,12 +707,13 @@ export default function Datasets() {
                   <div className="eyebrow">
                     DATASET #{selectedDataset.id}
                   </div>
+
                   <h2>{selectedDataset.name}</h2>
                   <p>{selectedDataset.description}</p>
                 </div>
 
                 <span className="dataset-count">
-                  {selectedDataset.test_case_ids?.length ?? 0} test cases
+                  {assignedCases.length} test cases
                 </span>
               </div>
 
@@ -564,7 +722,8 @@ export default function Datasets() {
                   className="secondary-button"
                   onClick={() => setModal("test-case")}
                 >
-                  <FilePlus2 size={16} /> New test case
+                  <FilePlus2 size={16} />
+                  New test case
                 </button>
 
                 <button
@@ -577,7 +736,9 @@ export default function Datasets() {
                   }}
                 >
                   <Trash2 size={16} />
-                  {deleteDataset.isPending ? "Deleting..." : "Delete dataset"}
+                  {deleteDataset.isPending
+                    ? "Deleting..."
+                    : "Delete dataset"}
                 </button>
               </div>
 
@@ -585,110 +746,35 @@ export default function Datasets() {
                 <div className="dataset-section-heading">
                   <div>
                     <h3>Assigned test cases</h3>
-                    <p>Test cases currently included in this dataset.</p>
+                    <p>
+                      Test cases currently included in this dataset.
+                    </p>
                   </div>
                 </div>
 
-                {testCases.filter((item) => assignedIds.has(item.id))
-                  .length === 0 ? (
+                {assignedCases.length === 0 ? (
                   <div className="dataset-empty-state">
                     <FilePlus2 size={24} />
                     <strong>This dataset is empty</strong>
-                    <span>Add test cases from the library below.</span>
-                  </div>
-                ) : (
-                  <div className="assigned-case-list">
-                    {testCases
-                      .filter((item) => assignedIds.has(item.id))
-                      .map((testCase) => (
-                        <article
-                          className="assigned-case"
-                          key={testCase.id}
-                        >
-                          <div className="assigned-case-info">
-                            <div className="assigned-case-title">
-                              <strong>{testCase.name}</strong>
-                              <span className="category-chip">
-                                {testCase.category?.replaceAll("_", " ")}
-                              </span>
-                            </div>
-
-                            <p>{testCase.description}</p>
-
-                            <span className="case-id">
-                              Test case #{testCase.id}
-                            </span>
-                          </div>
-
-                          <button
-                            className="icon-button danger"
-                            title="Remove from dataset"
-                            aria-label={`Remove ${testCase.name} from dataset`}
-                            disabled={removeTestCase.isPending}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Remove "${testCase.name}" from this dataset? ` +
-                                  "The test case will remain in your library."
-                                )
-                              ) {
-                                removeTestCase.mutate(testCase.id);
-                              }
-                            }}
-                          >
-                            <Trash2 size={17} />
-                          </button>
-                        </article>
-                      ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="dataset-section">
-                <div className="dataset-section-heading">
-                  <div>
-                    <h3>Test-case library</h3>
-                    <p>Add existing test cases to this dataset.</p>
-                  </div>
-
-                  <select
-                    className="category-filter"
-                    value={categoryFilter}
-                    onChange={(event) =>
-                      setCategoryFilter(event.target.value)
-                    }
-                    aria-label="Filter by category"
-                  >
-                    <option value="all">All categories</option>
-                    {categories.map((category) => (
-                      <option key={category} value={category}>
-                        {category.replaceAll("_", " ")}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {availableCases.length === 0 ? (
-                  <div className="dataset-empty-state compact">
-                    <Check size={22} />
-                    <strong>No available test cases</strong>
                     <span>
-                      All matching test cases are assigned, or the library is
-                      empty.
+                      Add test cases from the library below.
                     </span>
                   </div>
                 ) : (
-                  <div className="library-case-list">
-                    {availableCases.map((testCase) => (
+                  <div className="assigned-case-list">
+                    {assignedCases.map((testCase) => (
                       <article
-                        className="library-case"
+                        className="assigned-case"
                         key={testCase.id}
                       >
                         <div className="assigned-case-info">
                           <div className="assigned-case-title">
                             <strong>{testCase.name}</strong>
+
                             <span className="category-chip">
-                              {testCase.category?.replaceAll("_", " ")}
+                              {normalizeCategory(
+                                testCase.category
+                              ).replaceAll("_", " ")}
                             </span>
                           </div>
 
@@ -700,13 +786,75 @@ export default function Datasets() {
                         </div>
 
                         <button
-                          className="secondary-button add-case-button"
-                          disabled={addTestCase.isPending}
-                          onClick={() => addTestCase.mutate(testCase.id)}
+                          className="icon-button danger"
+                          type="button"
+                          title="Remove from dataset"
+                          aria-label={`Remove ${testCase.name} from dataset`}
+                          disabled={removeTestCase.isPending}
+                          onClick={() =>
+                            handleRemoveTestCase(testCase)
+                          }
                         >
-                          <Plus size={15} /> Add
+                          <Trash2 size={17} />
                         </button>
                       </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="dataset-section">
+                <div className="dataset-section-heading">
+                  <div>
+                    <h3>Test-case library</h3>
+                    <p>
+                      Browse all test cases and add unassigned cases
+                      to this dataset.
+                    </p>
+                  </div>
+
+                  <select
+                    className="category-filter"
+                    value={categoryFilter}
+                    onChange={(event) =>
+                      setCategoryFilter(event.target.value)
+                    }
+                    aria-label="Filter by category"
+                  >
+                    <option value="all">All categories</option>
+
+                    {categories.map((category) => (
+                      <option key={category} value={category}>
+                        {category.replaceAll("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="case-library-summary">
+                  Showing {filteredTestCases.length} of {testCases.length}{" "}
+                  test cases
+                </div>
+
+                {filteredTestCases.length === 0 ? (
+                  <div className="dataset-empty-state compact">
+                    <FilePlus2 size={22} />
+                    <strong>No test cases found</strong>
+                    <span>
+                      No test cases match this category. Try selecting
+                      All categories or create a new test case.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="library-case-list">
+                    {filteredTestCases.map((testCase) => (
+                      <TestCaseCard
+                        key={testCase.id}
+                        testCase={testCase}
+                        assigned={assignedIds.has(String(testCase.id))}
+                        onAdd={(id) => addTestCase.mutate(id)}
+                        adding={addTestCase.isPending}
+                      />
                     ))}
                   </div>
                 )}
