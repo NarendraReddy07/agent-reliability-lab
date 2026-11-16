@@ -32,6 +32,7 @@ class TestCase(Base):
     __tablename__ = "test_cases"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     name = Column(String(120), nullable=False)
     description = Column(String(500), nullable=False)
     category = Column(String(50), nullable=False)
@@ -43,6 +44,7 @@ class Dataset(Base):
     __tablename__ = "datasets"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     name = Column(String(120), nullable=False)
     description = Column(String(500), nullable=False)
 
@@ -62,6 +64,7 @@ class EvaluationRun(Base):
     __tablename__ = "evaluation_runs"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     dataset_id = Column(Integer, ForeignKey("datasets.id"), nullable=False)
     agent_name = Column(String(120), nullable=True)
 
@@ -87,6 +90,7 @@ class EvaluationCaseResult(Base):
     __tablename__ = "evaluation_case_results"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
 
     evaluation_run_id = Column(
         Integer,
@@ -127,6 +131,7 @@ class AgentExecution(Base):
     __tablename__ = "agent_executions"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     agent_name = Column(String(120), nullable=False)
     prompt = Column(Text, nullable=False)
     output = Column(Text, nullable=True)

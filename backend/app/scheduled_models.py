@@ -9,6 +9,7 @@ class ScheduledBenchmark(Base):
     __tablename__ = "scheduled_benchmarks"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     name = Column(String(120), nullable=False)
     dataset_id = Column(Integer, ForeignKey("datasets.id"), nullable=False)
     agent_name = Column(String(120), nullable=False)

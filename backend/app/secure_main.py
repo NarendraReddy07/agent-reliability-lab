@@ -1,241 +1,201 @@
-import os
-import hmac
+import hashlib, os, secrets, smtplib, uuid
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 
 import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError, VerificationError
 from dotenv import load_dotenv
-from fastapi import HTTPException, status
-from pydantic import BaseModel
+from fastapi import HTTPException, Request, status
+from pydantic import BaseModel, EmailStr, Field
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 load_dotenv()
-
 from backend.app.main import app
+from backend.app.database import SessionLocal
+from backend.app.auth_models import User, AuthToken, RefreshSession
+from backend.app.tenancy import set_owner, reset_owner
 
+JWT_SECRET = os.getenv("JWT_SECRET_KEY", "")
+ISSUER = "agent-reliability-lab"
+ACCESS_MINUTES = 30
+REFRESH_DAYS = 7
+hasher = PasswordHasher()
 
-TOKEN_ALGORITHM = "HS256"
-TOKEN_ISSUER = "agent-reliability-lab"
-ACCESS_TOKEN_MINUTES = 30
-REFRESH_TOKEN_DAYS = 7
-
-LOGIN_PATH = "/api/auth/login"
-REFRESH_PATH = "/api/auth/refresh"
-
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=128)
 
 class LoginRequest(BaseModel):
     username: str
     password: str
 
+class TokenRequest(BaseModel):
+    token: str
 
 class RefreshRequest(BaseModel):
     refresh_token: str
 
-
-def get_auth_config():
-    username = os.getenv("ADMIN_USERNAME")
-    password = os.getenv("ADMIN_PASSWORD")
-    secret = os.getenv("JWT_SECRET_KEY")
-
-    if not username or not password or not secret:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication configuration is incomplete.",
-        )
-
-    if len(secret) < 32:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="JWT_SECRET_KEY must contain at least 32 characters.",
-        )
-
-    return username, password, secret
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=12, max_length=128)
 
 
-def credentials_are_valid(username, password):
-    expected_username, expected_password, _ = get_auth_config()
-
-    username_valid = hmac.compare_digest(
-        username.encode("utf-8"),
-        expected_username.encode("utf-8"),
-    )
-    password_valid = hmac.compare_digest(
-        password.encode("utf-8"),
-        expected_password.encode("utf-8"),
-    )
-
-    return username_valid and password_valid
+def config_ok():
+    if len(JWT_SECRET) < 32:
+        raise HTTPException(503, "Authentication is not configured. Set a JWT secret of at least 32 characters.")
 
 
-def create_token(username, token_use, lifetime):
-    _, _, secret = get_auth_config()
+def token_hash(value):
+    return hashlib.sha256(value.encode()).hexdigest()
 
+
+def send_verification_email(email, token):
+    host = os.getenv("SMTP_HOST")
+    if not host:
+        raise RuntimeError("Email delivery is not configured. Set SMTP_HOST and SMTP_FROM_EMAIL.")
+    message = EmailMessage()
+    message["Subject"] = "Verify your Agent Reliability Lab account"
+    message["From"] = os.getenv("SMTP_FROM_EMAIL")
+    message["To"] = email
+    url = os.getenv("PUBLIC_APP_URL", "http://localhost:5173") + "/verify-email?token=" + token
+    message.set_content(f"Verify your email address using this link (expires in 30 minutes):\n{url}\n\nIf you did not create this account, ignore this message.")
+    with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as smtp:
+        if os.getenv("SMTP_USE_TLS", "true").lower() == "true": smtp.starttls()
+        if os.getenv("SMTP_USERNAME"): smtp.login(os.getenv("SMTP_USERNAME"), os.getenv("SMTP_PASSWORD", ""))
+        smtp.send_message(message)
+
+
+def issue_access(user):
     now = datetime.now(timezone.utc)
-    payload = {
-        "sub": username,
-        "iss": TOKEN_ISSUER,
-        "iat": now,
-        "exp": now + lifetime,
-        "token_use": token_use,
-    }
-
-    return jwt.encode(payload, secret, algorithm=TOKEN_ALGORITHM)
+    return jwt.encode({"sub": str(user.id), "iss": ISSUER, "iat": now, "exp": now + timedelta(minutes=ACCESS_MINUTES), "token_use": "access"}, JWT_SECRET, algorithm="HS256")
 
 
-def create_access_token(username):
-    return create_token(
-        username,
-        "access",
-        timedelta(minutes=ACCESS_TOKEN_MINUTES),
-    )
+def issue_refresh(db, user):
+    now = datetime.now(timezone.utc); jti = str(uuid.uuid4())
+    token = jwt.encode({"sub": str(user.id), "iss": ISSUER, "iat": now, "exp": now + timedelta(days=REFRESH_DAYS), "token_use": "refresh", "jti": jti}, JWT_SECRET, algorithm="HS256")
+    db.add(RefreshSession(user_id=user.id, jti=jti, expires_at=now.replace(tzinfo=None) + timedelta(days=REFRESH_DAYS)))
+    return token
 
 
-def create_refresh_token(username):
-    return create_token(
-        username,
-        "refresh",
-        timedelta(days=REFRESH_TOKEN_DAYS),
-    )
+def decode(token, use):
+    config_ok()
+    data = jwt.decode(token, JWT_SECRET, algorithms=["HS256"], issuer=ISSUER, options={"require": ["sub", "iss", "iat", "exp", "token_use"]})
+    if data.get("token_use") != use: raise jwt.InvalidTokenError("Wrong token type")
+    return data
 
 
-def verify_token(token, expected_use):
-    _, _, secret = get_auth_config()
+@app.post("/api/auth/register", status_code=202)
+async def register(payload: RegisterRequest):
+    config_ok(); db=SessionLocal()
+    try:
+        email=payload.email.lower().strip(); username=payload.username.strip()
+        if db.query(User).filter((User.email==email)|(User.username==username)).first():
+            return {"message":"If the address is eligible, a verification email will be sent."}
+        user=User(email=email, username=username, password_hash=hasher.hash(payload.password), is_verified=False)
+        db.add(user); db.flush()
+        raw=secrets.token_urlsafe(32)
+        db.add(AuthToken(user_id=user.id, token_hash=token_hash(raw), purpose="verify_email", expires_at=datetime.utcnow()+timedelta(minutes=30)))
+        db.commit()
+        try: send_verification_email(email, raw)
+        except Exception:
+            db.delete(user); db.commit()
+            raise HTTPException(503, "Email delivery is temporarily unavailable. Please try again later.")
+        return {"message":"If the address is eligible, a verification email will be sent."}
+    finally: db.close()
 
-    payload = jwt.decode(
-        token,
-        secret,
-        algorithms=[TOKEN_ALGORITHM],
-        issuer=TOKEN_ISSUER,
-        options={"require": ["sub", "iat", "exp", "iss", "token_use"]},
-    )
-
-    username = payload.get("sub")
-
-    if not username or payload.get("token_use") != expected_use:
-        raise jwt.InvalidTokenError("Invalid token type or subject.")
-
-    return username
-
-
-def verify_access_token(token):
-    return verify_token(token, "access")
-
-
-def verify_refresh_token(token):
-    return verify_token(token, "refresh")
-
+@app.post("/api/auth/verify-email")
+async def verify_email(payload: TokenRequest):
+    db=SessionLocal()
+    try:
+        row=db.query(AuthToken).filter_by(token_hash=token_hash(payload.token), purpose="verify_email", consumed_at=None).first()
+        if not row or row.expires_at < datetime.utcnow(): raise HTTPException(400, "Verification link is invalid or expired.")
+        user=db.query(User).filter_by(id=row.user_id).first()
+        if not user: raise HTTPException(400, "Verification link is invalid or expired.")
+        user.is_verified=True; row.consumed_at=datetime.utcnow(); db.commit()
+        return {"message":"Email verified. You can now sign in."}
+    finally: db.close()
 
 @app.post("/api/auth/login")
-async def admin_login(credentials: LoginRequest):
-    get_auth_config()
-
-    if not credentials_are_valid(
-        credentials.username,
-        credentials.password,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password.",
-        )
-
-    return {
-        "access_token": create_access_token(credentials.username),
-        "refresh_token": create_refresh_token(credentials.username),
-        "token_type": "bearer",
-        "expires_in": ACCESS_TOKEN_MINUTES * 60,
-        "refresh_expires_in": REFRESH_TOKEN_DAYS * 24 * 60 * 60,
-        "username": credentials.username,
-    }
-
+async def login(payload: LoginRequest):
+    config_ok(); db=SessionLocal()
+    try:
+        identity=payload.username.strip().lower()
+        user=db.query(User).filter((User.email==identity)|(User.username==identity)).first()
+        valid=False
+        if user:
+            try: valid=hasher.verify(user.password_hash, payload.password)
+            except (VerifyMismatchError, VerificationError): pass
+        if not valid or not user or not user.is_active: raise HTTPException(401, "Invalid username or password.")
+        if not user.is_verified: raise HTTPException(403, "Verify your email before signing in.")
+        refresh=issue_refresh(db,user); db.commit()
+        return {"access_token":issue_access(user), "refresh_token":refresh, "token_type":"bearer", "expires_in":ACCESS_MINUTES*60, "refresh_expires_in":REFRESH_DAYS*86400, "username":user.username, "email":user.email, "role":user.role}
+    finally: db.close()
 
 @app.post("/api/auth/refresh")
-async def refresh_access_token(request: RefreshRequest):
+async def refresh_access(payload: RefreshRequest):
+    db=SessionLocal()
     try:
-        username = verify_refresh_token(request.refresh_token)
-    except HTTPException:
-        raise
-    except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh session expired or invalid. Please sign in again.",
-        )
+        data=decode(payload.refresh_token,"refresh")
+        session=db.query(RefreshSession).filter_by(jti=data.get("jti"), revoked_at=None).first()
+        user=db.query(User).filter_by(id=int(data["sub"]), is_active=True, is_verified=True).first()
+        if not session or not user or session.expires_at < datetime.utcnow(): raise HTTPException(401,"Refresh session expired or invalid. Please sign in again.")
+        session.revoked_at=datetime.utcnow(); new_refresh=issue_refresh(db,user); db.commit()
+        return {"access_token":issue_access(user),"refresh_token":new_refresh,"token_type":"bearer","expires_in":ACCESS_MINUTES*60}
+    except (jwt.InvalidTokenError, ValueError, KeyError): raise HTTPException(401,"Refresh session expired or invalid. Please sign in again.")
+    finally: db.close()
 
-    return {
-        "access_token": create_access_token(username),
-        "token_type": "bearer",
-        "expires_in": ACCESS_TOKEN_MINUTES * 60,
-    }
-
+@app.post("/api/auth/logout")
+async def logout(request: Request):
+    db=SessionLocal()
+    try:
+        refresh=request.headers.get("X-Refresh-Token","")
+        if refresh:
+            try:
+                data=decode(refresh,"refresh"); row=db.query(RefreshSession).filter_by(jti=data.get("jti"),revoked_at=None).first()
+                if row: row.revoked_at=datetime.utcnow(); db.commit()
+            except Exception: pass
+        return {"message":"Signed out."}
+    finally: db.close()
 
 @app.get("/api/auth/me")
-async def current_admin(request: Request):
-    authorization = request.headers.get("Authorization", "")
-    parts = authorization.split(" ", 1)
+async def me(request: Request):
+    user=request.state.user
+    return {"authenticated":True,"id":user.id,"username":user.username,"email":user.email,"role":user.role,"is_verified":user.is_verified}
 
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
-        )
-
+@app.post("/api/auth/change-password")
+async def change_password(payload: PasswordChangeRequest, request: Request):
+    db=SessionLocal()
     try:
-        username = verify_access_token(parts[1])
-    except HTTPException:
-        raise
-    except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session expired or invalid. Please sign in again.",
-        )
+        user=db.query(User).filter_by(id=request.state.user.id).first()
+        try: hasher.verify(user.password_hash,payload.current_password)
+        except (VerifyMismatchError,VerificationError): raise HTTPException(400,"Current password is incorrect.")
+        user.password_hash=hasher.hash(payload.new_password)
+        db.query(RefreshSession).filter_by(user_id=user.id,revoked_at=None).update({"revoked_at":datetime.utcnow()})
+        db.commit(); return {"message":"Password updated. Sign in again on your other devices."}
+    finally: db.close()
 
-    return {
-        "authenticated": True,
-        "username": username,
-        "role": "Administrator",
-    }
-
-
-class AdminWriteProtectionMiddleware(BaseHTTPMiddleware):
+class WorkspaceAuthenticationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            if request.url.path not in {LOGIN_PATH, REFRESH_PATH}:
-                try:
-                    authorization = request.headers.get(
-                        "Authorization", ""
-                    )
-                    parts = authorization.split(" ", 1)
+        path=request.url.path
+        public=path in {"/","/api/health","/api/auth/login","/api/auth/register","/api/auth/verify-email","/api/auth/refresh"}
+        if not path.startswith("/api/") or public: return await call_next(request)
+        auth=request.headers.get("Authorization","").split(" ",1)
+        if len(auth)!=2 or auth[0].lower()!="bearer": return JSONResponse({"detail":"Authentication required."}, status_code=401)
+        db=SessionLocal()
+        try:
+            data=decode(auth[1],"access"); user=db.query(User).filter_by(id=int(data["sub"]),is_active=True,is_verified=True).first()
+            if not user: return JSONResponse({"detail":"Session expired or account unavailable."}, status_code=401)
+            request.state.user=user
+            owner_token=set_owner(user.id)
+            try: return await call_next(request)
+            finally: reset_owner(owner_token)
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        except (jwt.InvalidTokenError,ValueError,KeyError):
+            return JSONResponse({"detail":"Session expired or invalid. Please sign in again."}, status_code=401)
+        finally: db.close()
 
-                    if len(parts) != 2 or parts[0].lower() != "bearer":
-                        raise jwt.InvalidTokenError(
-                            "Bearer token required."
-                        )
-
-                    verify_access_token(parts[1])
-
-                except HTTPException as exc:
-                    return JSONResponse(
-                        status_code=exc.status_code,
-                        content={"detail": exc.detail},
-                    )
-
-                except jwt.InvalidTokenError:
-                    return JSONResponse(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        content={
-                            "detail": "Session expired or invalid. Please sign in again."
-                        },
-                    )
-
-                except Exception:
-                    return JSONResponse(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        content={
-                            "detail": "Authentication service is unavailable."
-                        },
-                    )
-
-        return await call_next(request)
-
-
-app.add_middleware(AdminWriteProtectionMiddleware)
+app.add_middleware(WorkspaceAuthenticationMiddleware)

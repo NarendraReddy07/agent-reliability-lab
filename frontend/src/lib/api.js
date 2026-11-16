@@ -123,6 +123,9 @@ api.interceptors.response.use(
             }
 
             sessionStorage.setItem(AUTH_STORAGE_KEY, newAccessToken);
+            if (response.data?.refresh_token) {
+              sessionStorage.setItem(REFRESH_STORAGE_KEY, response.data.refresh_token);
+            }
             return newAccessToken;
           })
           .catch((refreshError) => {

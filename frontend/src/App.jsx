@@ -24,6 +24,7 @@ import {
   AUTH_STORAGE_KEY,
   REFRESH_STORAGE_KEY,
   USERNAME_STORAGE_KEY,
+  default as api,
 } from "./lib/api";
 
 const Overview = lazy(() => import("./pages/Overview"));
@@ -172,7 +173,15 @@ export default function App() {
     navigate(getDefaultLandingPage(), { replace: true });
   }
 
-  function handleLogout() {
+  async function handleLogout() {
+    const refreshToken = sessionStorage.getItem(REFRESH_STORAGE_KEY);
+    try {
+      await api.post("/auth/logout", {}, {
+        headers: refreshToken ? { "X-Refresh-Token": refreshToken } : {},
+      });
+    } catch {
+      // Clear the local session even if the server is temporarily unavailable.
+    }
     clearAuthenticationSession();
     setAuthenticated(false);
     landingPageApplied.current = false;

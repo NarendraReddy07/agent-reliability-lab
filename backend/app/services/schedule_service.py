@@ -210,6 +210,7 @@ def run_due_schedules(db: Session) -> int:
             ScheduledBenchmark.max_regressions,
             ScheduledBenchmark.max_score_degradations,
             ScheduledBenchmark.require_baseline,
+            ScheduledBenchmark.owner_id,
         )
         .filter(
             ScheduledBenchmark.is_active.is_(True),
@@ -233,75 +234,81 @@ def run_due_schedules(db: Session) -> int:
         max_regressions,
         max_score_degradations,
         require_baseline,
+        schedule_owner_id,
     ) in due_schedules:
-
-        claim = (
-            update(ScheduledBenchmark)
-            .where(
-                ScheduledBenchmark.id == schedule_id,
-                ScheduledBenchmark.is_active.is_(True),
-                ScheduledBenchmark.next_run_at == due_at,
-                ScheduledBenchmark.last_status != "running",
-            )
-            .values(
-                last_status="running",
-                last_run_at=now,
-                next_run_at=now + timedelta(
-                    minutes=interval_minutes
-                ),
-                last_error=None,
-            )
-            .execution_options(synchronize_session=False)
-        )
-
-        result = db.execute(claim)
-
-        if result.rowcount != 1:
-            db.rollback()
-            continue
-
-        # Commit the claim before starting the evaluation.
-        db.commit()
-
+        from backend.app.tenancy import set_owner, reset_owner
+        owner_context = set_owner(schedule_owner_id)
         try:
-            evaluation = run_agent_evaluation(
-                db=db,
-                dataset_id=dataset_id,
-                agent_name=agent_name,
-                evaluator_name=evaluator_name,
+            claim = (
+                update(ScheduledBenchmark)
+                .where(
+                    ScheduledBenchmark.id == schedule_id,
+                    ScheduledBenchmark.is_active.is_(True),
+                    ScheduledBenchmark.next_run_at == due_at,
+                    ScheduledBenchmark.last_status != "running",
+                )
+                .values(
+                    last_status="running",
+                    last_run_at=now,
+                    next_run_at=now + timedelta(
+                        minutes=interval_minutes
+                    ),
+                    last_error=None,
+                )
+                .execution_options(synchronize_session=False)
             )
 
-            report = evaluate_quality_gate(
-                db=db,
-                evaluation_id=evaluation.id,
-                minimum_accuracy=minimum_accuracy,
-                max_regressions=max_regressions,
-                max_score_degradations=max_score_degradations,
-                require_baseline=require_baseline,
-            )
+            result = db.execute(claim)
 
-            current = get_schedule(db, schedule_id)
+            if result.rowcount != 1:
+                db.rollback()
+                continue
 
-            if current is not None:
-                current.last_evaluation_id = evaluation.id
-                current.last_status = "completed"
-                current.last_quality_decision = report["decision"]
-                current.last_quality_report = json.dumps(report)
-                current.last_error = None
+            # Commit the claim before starting the evaluation.
+            db.commit()
 
-                db.commit()
+            try:
+                evaluation = run_agent_evaluation(
+                    db=db,
+                    dataset_id=dataset_id,
+                    agent_name=agent_name,
+                    evaluator_name=evaluator_name,
+                )
 
-            completed += 1
+                report = evaluate_quality_gate(
+                    db=db,
+                    evaluation_id=evaluation.id,
+                    minimum_accuracy=minimum_accuracy,
+                    max_regressions=max_regressions,
+                    max_score_degradations=max_score_degradations,
+                    require_baseline=require_baseline,
+                )
 
-        except Exception as error:
-            db.rollback()
+                current = get_schedule(db, schedule_id)
 
-            current = get_schedule(db, schedule_id)
+                if current is not None:
+                    current.last_evaluation_id = evaluation.id
+                    current.last_status = "completed"
+                    current.last_quality_decision = report["decision"]
+                    current.last_quality_report = json.dumps(report)
+                    current.last_error = None
 
-            if current is not None:
-                current.last_status = "failed"
-                current.last_error = str(error)[:2000]
+                    db.commit()
 
-                db.commit()
+                completed += 1
+
+            except Exception as error:
+                db.rollback()
+
+                current = get_schedule(db, schedule_id)
+
+                if current is not None:
+                    current.last_status = "failed"
+                    current.last_error = str(error)[:2000]
+
+                    db.commit()
+
+        finally:
+            reset_owner(owner_context)
 
     return completed

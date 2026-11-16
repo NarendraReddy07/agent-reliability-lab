@@ -14,6 +14,10 @@ from backend.app.api.test_cases import router as test_cases_router
 from backend.app.database import Base, engine
 from backend.app import models  # noqa: F401
 from backend.app import scheduled_models  # noqa: F401
+from backend.app import auth_models  # noqa: F401
+from backend.app.tenancy import install_tenant_events
+from backend.app.database import SessionLocal
+install_tenant_events(SessionLocal.class_)
 from backend.app.scheduler import benchmark_scheduler_loop
 
 

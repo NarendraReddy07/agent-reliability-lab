@@ -445,3 +445,30 @@ Potential future enhancements include:
 ## License
 
 MIT License
+## Verified accounts and private workspaces
+
+The account layer now supports open registration, one-time email verification links, Argon2 password hashing, short-lived access JWTs, rotating/revocable refresh sessions, password changes, and server-enforced workspace scoping. Dataset, test-case, evaluation, execution, and scheduled-benchmark records are assigned to the authenticated user. Scheduled benchmark execution restores the schedule owner's workspace context.
+
+### Configure before migrating
+
+Set these backend environment variables in the deployment environment (do not commit real values):
+
+- `JWT_SECRET_KEY`: random secret with at least 32 characters.
+- `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: used once by the migration to preserve the existing administrator and assign legacy records to that account.
+- `PUBLIC_APP_URL`: frontend base URL used in verification links.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS`: SMTP delivery settings.
+
+Run the database migration from the repository root after setting the environment variables:
+
+```powershell
+python -m pip install -r backend/requirements.txt
+alembic upgrade head
+```
+
+Start the backend with `python -m uvicorn backend.app.secure_main:app --reload`. New accounts must verify their email before signing in. Existing legacy data is assigned to the migrated administrator account; new accounts start with empty, isolated workspaces.
+
+Do not deploy the new frontend before the backend migration and SMTP configuration are ready. The frontend build can be run from `frontend` with `npm ci` followed by `npm run build`.
+
+### Release hardening still required
+
+This is the account/workspace foundation, not a claim that every item in the broader production checklist is complete. Before opening public registration on a production domain, add distributed login/registration rate limiting (shared across workers), password-reset UX and token flow, account deletion/export workflows, and operational email-delivery monitoring. The current backend exposes authenticated password change, but the settings screen has not yet been wired to it. Configure HTTPS at the hosting layer and review retention/privacy/legal notices before collecting real user data.
