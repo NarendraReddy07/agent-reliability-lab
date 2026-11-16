@@ -1,4 +1,4 @@
-import hashlib, os, secrets, smtplib, uuid
+import hashlib, logging, os, secrets, smtplib, uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -22,11 +22,15 @@ ISSUER = "agent-reliability-lab"
 ACCESS_MINUTES = 30
 REFRESH_DAYS = 7
 hasher = PasswordHasher()
+logger = logging.getLogger("agent_reliability_lab.auth")
 
 class RegisterRequest(BaseModel):
     email: EmailStr
     username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     password: str = Field(min_length=12, max_length=128)
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
 
 class LoginRequest(BaseModel):
     username: str
@@ -99,12 +103,67 @@ async def register(payload: RegisterRequest):
         raw=secrets.token_urlsafe(32)
         db.add(AuthToken(user_id=user.id, token_hash=token_hash(raw), purpose="verify_email", expires_at=datetime.utcnow()+timedelta(minutes=30)))
         db.commit()
-        try: send_verification_email(email, raw)
+        try:
+            send_verification_email(email, raw)
         except Exception:
-            db.delete(user); db.commit()
-            raise HTTPException(503, "Email delivery is temporarily unavailable. Please try again later.")
+            # Keep the account so the user can request another verification link.
+            # Consume the unsent token; only its hash is stored in the database.
+            db.query(AuthToken).filter_by(
+                user_id=user.id, purpose="verify_email", token_hash=token_hash(raw)
+            ).update({"consumed_at": datetime.utcnow()})
+            db.commit()
+            logger.exception("Verification email delivery failed during registration (user_id=%s)", user.id)
+            raise HTTPException(503, "We created your account, but couldn't send the verification email. Use Resend verification email to try again.")
         return {"message":"If the address is eligible, a verification email will be sent."}
     finally: db.close()
+
+@app.post("/api/auth/resend-verification", status_code=202)
+async def resend_verification(payload: ResendVerificationRequest):
+    """Resend a fresh verification link without revealing whether an email exists."""
+    config_ok()
+    db = SessionLocal()
+    generic = {"message": "If the address is eligible, a verification email will be sent."}
+    try:
+        email = payload.email.lower().strip()
+        user = db.query(User).filter_by(email=email, is_active=True, is_verified=False).first()
+        if not user:
+            return generic
+
+        now = datetime.utcnow()
+        recent = db.query(AuthToken).filter(
+            AuthToken.user_id == user.id,
+            AuthToken.purpose == "verify_email",
+            AuthToken.created_at >= now - timedelta(hours=1),
+        ).count()
+        latest = db.query(AuthToken).filter_by(
+            user_id=user.id, purpose="verify_email"
+        ).order_by(AuthToken.created_at.desc()).first()
+        if recent >= 3 or (latest and latest.created_at >= now - timedelta(seconds=60)):
+            return generic
+
+        raw = secrets.token_urlsafe(32)
+        db.query(AuthToken).filter_by(
+            user_id=user.id, purpose="verify_email", consumed_at=None
+        ).update({"consumed_at": now})
+        token_row = AuthToken(
+            user_id=user.id,
+            token_hash=token_hash(raw),
+            purpose="verify_email",
+            expires_at=now + timedelta(minutes=30),
+        )
+        db.add(token_row)
+        db.commit()
+
+        try:
+            send_verification_email(email, raw)
+        except Exception:
+            token_row.consumed_at = datetime.utcnow()
+            db.commit()
+            logger.exception("Verification email resend failed (user_id=%s)", user.id)
+            raise HTTPException(503, "Email delivery is temporarily unavailable. Please try again later.")
+        return generic
+    finally:
+        db.close()
 
 @app.post("/api/auth/verify-email")
 async def verify_email(payload: TokenRequest):
@@ -180,7 +239,7 @@ async def change_password(payload: PasswordChangeRequest, request: Request):
 class WorkspaceAuthenticationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path=request.url.path
-        public=path in {"/","/api/health","/api/auth/login","/api/auth/register","/api/auth/verify-email","/api/auth/refresh"}
+        public=path in {"/","/api/health","/api/auth/login","/api/auth/register","/api/auth/verify-email","/api/auth/resend-verification","/api/auth/refresh"}
         if not path.startswith("/api/") or public: return await call_next(request)
         auth=request.headers.get("Authorization","").split(" ",1)
         if len(auth)!=2 or auth[0].lower()!="bearer": return JSONResponse({"detail":"Authentication required."}, status_code=401)

@@ -7,6 +7,8 @@ export default function Login({ onAuthenticated }) {
   const [mode, setMode] = useState("login");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
+  const [resendEmail, setResendEmail] = useState("");
+  const [resendMode, setResendMode] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -23,6 +25,17 @@ export default function Login({ onAuthenticated }) {
       .catch((err) => setError(getApiError(err)))
       .finally(() => setLoading(false));
   }, []);
+
+  async function handleResendVerification(event) {
+    event.preventDefault(); setLoading(true); setError(""); setNotice("");
+    try {
+      await waitForBackend(setConnectionStatus);
+      const response = await api.post("/auth/resend-verification", { email: resendEmail.trim() });
+      setNotice(response.data.message || "If the address is eligible, a verification email will be sent.");
+      setResendMode(false);
+    } catch (err) { setError(getApiError(err)); }
+    finally { setLoading(false); setConnectionStatus(""); }
+  }
 
   async function handleSubmit(event) {
     event.preventDefault(); setLoading(true); setError(""); setNotice("");
@@ -59,7 +72,15 @@ export default function Login({ onAuthenticated }) {
         <button type="submit" className="login-submit" disabled={loading}>{loading?"Please wait...":mode==="register"?"Create account":"Sign in"}</button>
       </form>
       <div className="login-footer"><LockKeyhole size={14}/><span>Email verification required · Private workspaces</span></div>
-      <button type="button" className="text-button" style={{width:"100%",marginTop:14}} onClick={()=>{setMode(mode==="login"?"register":"login");setError("");setNotice("");}}>{mode==="login"?"New here? Create an account":"Already registered? Sign in"}</button>
+      {mode === "login" && <div style={{width:"100%",marginTop:12}}>
+        {!resendMode ? <button type="button" className="text-button" style={{width:"100%"}} onClick={()=>{setResendMode(true);setError("");setNotice("");}}>Resend verification email</button> : <form onSubmit={handleResendVerification} className="login-form" style={{marginTop:10}}>
+          <label htmlFor="resend-email">Email address</label>
+          <div className="login-input-wrap"><Mail size={17}/><input id="resend-email" type="email" autoComplete="email" placeholder="you@example.com" value={resendEmail} onChange={e=>setResendEmail(e.target.value)} required disabled={loading}/></div>
+          <button type="submit" className="login-submit" disabled={loading}>{loading?"Please wait...":"Send new verification link"}</button>
+          <button type="button" className="text-button" style={{width:"100%"}} onClick={()=>{setResendMode(false);setError("");setNotice("");}}>Cancel</button>
+        </form>}
+      </div>}
+      <button type="button" className="text-button" style={{width:"100%",marginTop:14}} onClick={()=>{setMode(mode==="login"?"register":"login");setResendMode(false);setError("");setNotice("");}}>{mode==="login"?"New here? Create an account":"Already registered? Sign in"}</button>
     </section></main>
   );
 }
