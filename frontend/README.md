@@ -1,16 +1,75 @@
-# React + Vite
+# Agent Reliability Lab - Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React and Vite frontend for Agent Reliability Lab, an AI agent evaluation, benchmarking, and observability platform.
 
-Currently, two official plugins are available:
+## Technology
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- React
+- Vite
+- React Router
+- Axios
+- TanStack Query
+- Recharts
+- Tailwind CSS
+- Framer Motion
+- Lucide React
+- Sonner
 
-## React Compiler
+## Setup
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+From this directory:
 
-## Expanding the Oxlint configuration
+```bash
+npm install
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Create a `.env` file if you need to configure a non-default backend URL:
+
+```env
+VITE_API_BASE_URL=http://127.0.0.1:8000/api
+```
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+## Available scripts
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the Vite development server |
+| `npm run build` | Create the production build |
+| `npm run preview` | Preview the production build locally |
+| `npm run lint` | Run Oxlint |
+
+## Production configuration
+
+Set the following environment variable in the frontend hosting platform:
+
+```env
+VITE_API_BASE_URL=https://agent-reliability-lab-api.onrender.com/api
+```
+
+The frontend is deployed on Vercel. The backend API is hosted separately on Render.
+
+Only public API configuration belongs in frontend environment variables. Never place database credentials, administrator passwords, or JWT signing secrets in frontend code or environment variables.
+
+## Main application areas
+
+- Overview dashboard
+- Agent registry and execution
+- Dataset and test-case management
+- Evaluations and benchmark reports
+- Analytics and reliability metrics
+- Execution history
+- Trace explorer
+- Scheduled benchmarks
+- Profile and account settings
+
+## Build verification
+
+```bash
+npm run build
+```

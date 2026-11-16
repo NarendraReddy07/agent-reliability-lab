@@ -1,102 +1,174 @@
+
 # Agent Reliability Lab
 
-**Agent Reliability Lab** is an AI agent evaluation, benchmarking, and observability platform. It provides a repeatable way to run agent prompts against test datasets, score the resulting responses, inspect execution traces, and monitor reliability metrics.
+**Agent Reliability Lab** is an AI agent evaluation, benchmarking, and observability platform. It helps developers evaluate agent responses against reusable datasets, inspect execution traces, measure reliability, detect regressions, and monitor benchmark quality over time.
 
-The project currently includes a deterministic mock support agent so the evaluation and observability workflow can be developed and tested without depending on a paid LLM API.
+The project includes a deterministic Mock Support Agent, a FastAPI backend, a React dashboard, and PostgreSQL persistence. It is designed to make agent quality measurable and reproducible without requiring a paid LLM provider.
 
-## Project goals
+## Live application
 
-- Evaluate agent responses against expected outputs using selectable evaluation strategies.
-- Organize test cases into reusable datasets.
-- Persist evaluation runs, per-case results, agent executions, and execution traces.
-- Inspect agent inputs, outputs, status, provider/model metadata, duration, and lifecycle events.
-- Compare evaluation quality across runs, datasets, evaluators, agents, and test categories.
-- Explore the relationship between execution latency and evaluation accuracy.
+- **Frontend:** https://agent-reliability-lab-plum.vercel.app
+- **Backend API:** https://agent-reliability-lab-api.onrender.com
+- **API health:** https://agent-reliability-lab-api.onrender.com/api/health
+- **API documentation:** https://agent-reliability-lab-api.onrender.com/docs
 
-## Current capabilities
+The deployed application uses Vercel for the frontend, Render for the backend API, and Neon PostgreSQL for persistent data storage.
 
-### Test cases and datasets
-- Create and manage test cases.
-- Categorize cases as `accuracy`, `tool_usage`, `safety`, or `instruction_following`.
-- Create datasets and assign test cases to them.
-- Reuse datasets for repeatable evaluation runs.
+## Features
 
-### Agent execution
-- Register and discover available agents.
-- Execute an agent with a supplied prompt.
-- Persist execution input, output, provider, model, status, error information, duration, and trace events.
-- Inspect execution history and individual execution details.
+### Agent registry and execution
+- Discover registered agents.
+- Execute agents with custom prompts.
+- Store execution inputs, outputs, provider and model metadata, duration, status, and errors.
+- Browse execution history and inspect individual runs.
+- Handle sleeping backend instances with frontend health-check and retry behavior.
 
-The included **Mock Support Agent** is deterministic and intended for development and testing. It is not a production conversational model.
+### Datasets and test cases
+- Create, update, search, and organize test cases.
+- Categorize test cases:
+  - `accuracy`
+  - `tool_usage`
+  - `safety`
+  - `instruction_following`
+- Group test cases into reusable benchmark datasets.
+- Run repeatable evaluations against selected datasets.
 
 ### Evaluation and benchmarking
-- Run evaluations against a dataset.
-- Run dataset prompts through a selected agent and evaluate the generated responses.
-- Supported evaluation strategies:
+- Run agent-driven evaluations against datasets.
+- Evaluate outputs using:
   - `exact_match`
   - `keyword_match`
   - `similarity`
-- Persist run-level summaries and per-test-case scores, pass/fail outcomes, evaluator details, and linked agent execution IDs where available.
-- Inspect expected output alongside actual agent output.
+- Inspect expected and actual outputs for every test case.
+- Review evaluator scores, thresholds, pass/fail outcomes, and explanations.
+- Persist evaluation history and per-case results.
+
+### Reliability and regression analysis
+- Compare benchmark runs against comparable baselines.
+- Identify improvements, unchanged results, regressions, and score degradations.
+- Configure benchmark quality gates, including:
+  - Minimum accuracy
+  - Maximum regressions
+  - Maximum score drops
+  - Baseline requirement
+- Determine whether a benchmark meets its release-readiness criteria.
 
 ### Observability and analytics
-- Inspect execution lifecycle events in chronological order.
-- Review execution volume, completion/failure counts, success rate, and latency.
-- Review evaluation accuracy trends and weighted accuracy.
+- Inspect execution lifecycle traces and chronological events.
+- Monitor execution volume, completion rate, failures, and latency.
+- Track evaluation accuracy and weighted case accuracy.
 - Compare evaluator strategies and dataset performance.
-- Group evaluation outcomes by test-case category.
-- Compare agent reliability across benchmark runs.
-- Explore latency versus accuracy for evaluation runs with linked agent executions.
+- Review category-level reliability.
+- Explore latency versus evaluation accuracy.
+- Compare agent performance across recorded benchmark runs.
 
-Analytics are calculated from persisted application records. Sections that require linked agent executions may be empty for manual evaluations or older records that do not contain execution links.
+### Scheduled benchmarks
+- Configure recurring benchmark schedules.
+- Enable, pause, and manage scheduled evaluations.
+- Track schedule execution history and quality-gate outcomes.
+- Review schedules that require attention.
+
+### Authentication and account controls
+- Administrator login using environment-configured credentials.
+- JWT access tokens and refresh tokens.
+- Protected write operations using bearer-token authentication.
+- Automatic access-token refresh in the frontend.
+- Session expiration and sign-out handling.
+- Profile and account settings, including theme and preferred landing page.
 
 ## Technology stack
 
 | Layer | Technologies |
 |---|---|
 | Backend API | Python, FastAPI, Pydantic |
-| ORM and persistence | SQLAlchemy, SQLite |
-| Frontend | React, Vite, JavaScript |
+| Database and ORM | PostgreSQL, SQLite, SQLAlchemy |
+| Database migrations | Alembic |
+| Database driver | Psycopg 3 |
+| Authentication | PyJWT, JWT bearer tokens |
+| Frontend | React, JavaScript, Vite |
 | Routing | React Router |
-| Data fetching and caching | Axios, TanStack Query |
+| API client | Axios |
+| Data fetching | TanStack Query |
 | Charts | Recharts |
-| UI and motion | Tailwind CSS, Framer Motion, Lucide React, Sonner |
+| UI | Tailwind CSS, Framer Motion, Lucide React, Sonner |
 | Testing | Pytest, HTTPX |
+| Frontend hosting | Vercel |
+| Backend hosting | Render |
+| Database hosting | Neon PostgreSQL |
 
 ## Architecture
+
+```text
+Agent Reliability Lab
+│
+├── Frontend (React + Vite)
+│   ├── Dashboard and analytics
+│   ├── Agent registry and execution
+│   ├── Dataset and test-case management
+│   ├── Evaluation and benchmark reports
+│   ├── Execution history and trace explorer
+│   ├── Scheduled benchmarks
+│   └── Authentication and account settings
+│
+├── Backend (FastAPI)
+│   ├── Authentication and authorization
+│   ├── Agent registry and execution services
+│   ├── Dataset and test-case APIs
+│   ├── Evaluation services
+│   ├── Regression analysis and quality gates
+│   ├── Execution and trace persistence
+│   ├── Analytics and metrics
+│   └── Scheduled benchmark services
+│
+└── Database
+    ├── PostgreSQL (production)
+    └── SQLite (local development and tests)
+```
+
+## Repository structure
 
 ```text
 agent-reliability-lab/
 ├── backend/
 │   ├── app/
-│   │   ├── agents/          # Agent interface and mock agent
-│   │   ├── api/             # FastAPI route modules
-│   │   ├── services/        # Execution, evaluation, and metrics logic
-│   │   ├── database.py      # SQLAlchemy engine and session setup
-│   │   ├── models.py        # Database models
-│   │   ├── schemas.py       # Pydantic request/response schemas
-│   │   └── main.py          # FastAPI application
+│   │   ├── agents/
+│   │   ├── api/
+│   │   ├── core/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── migrations/
+│   │   ├── agents/
+│   │   ├── database.py
+│   │   ├── main.py
+│   │   ├── secure_main.py
+│   │   ├── models.py
+│   │   ├── scheduled_models.py
+│   │   └── scheduler.py
 │   └── requirements.txt
 ├── frontend/
 │   ├── public/
-│   └── src/
-│       ├── components/      # Shared application layout/components
-│       ├── lib/             # API client and shared utilities
-│       ├── pages/           # Dashboard and workspace pages
-│       ├── App.jsx
-│       ├── index.css
-│       └── main.jsx
-├── tests/                   # Backend test suite
+│   ├── src/
+│   │   ├── components/
+│   │   ├── lib/
+│   │   ├── pages/
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   └── package.json
+├── tests/
+├── backend/migrations/
+├── alembic.ini
+├── .env.example
 └── README.md
 ```
 
-## Getting started
+## Local development
 
 ### Prerequisites
 
-- Python 3.11
+- Python 3.11+
 - Node.js and npm
 - Git
+- PostgreSQL is optional for local development; SQLite can be used instead.
 
 ### 1. Clone the repository
 
@@ -105,7 +177,7 @@ git clone https://github.com/NarendraReddy07/agent-reliability-lab.git
 cd agent-reliability-lab
 ```
 
-### 2. Set up the backend
+### 2. Configure the backend
 
 Create and activate a virtual environment:
 
@@ -114,139 +186,261 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-Install backend dependencies:
+Install dependencies:
 
 ```powershell
 python -m pip install -r backend/requirements.txt
 ```
 
-Start the FastAPI server from the project root:
+Create your local environment file from the example:
 
 ```powershell
-python -m uvicorn backend.app.main:app --reload
+Copy-Item .env.example .env
 ```
 
-Backend URLs:
+Set the required authentication values in `.env`:
+
+- `ADMIN_USERNAME`
+- `ADMIN_PASSWORD`
+- `JWT_SECRET_KEY` (at least 32 characters)
+
+For SQLite local development, `DATABASE_URL` can be omitted if the application database module provides its SQLite default. For PostgreSQL, configure `DATABASE_URL`.
+
+Never commit `.env` or expose its contents.
+
+### 3. Start the backend
+
+Run from the repository root:
+
+```powershell
+python -m uvicorn backend.app.secure_main:app --reload
+```
+
+Local backend endpoints:
 
 - API root: `http://127.0.0.1:8000/`
-- Health check: `http://127.0.0.1:8000/api/health`
-- Interactive API documentation: `http://127.0.0.1:8000/docs`
+- Health: `http://127.0.0.1:8000/api/health`
+- Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
 
-The application creates its SQLite tables on startup. The local database file is `agent_reliability.db` and should not be committed.
+### 4. Start the frontend
 
-### 3. Set up the frontend
-
-Open a second terminal:
+Open another terminal:
 
 ```powershell
 cd frontend
 npm install
-npm.cmd run dev
 ```
 
-Open the frontend URL printed by Vite. The default local development URL is usually:
+Create `frontend/.env` if you need to override the API base URL:
 
-`http://127.0.0.1:5173`
+```env
+VITE_API_BASE_URL=http://127.0.0.1:8000/api
+```
 
-The Vite development server proxies `/api` requests to the FastAPI backend at `http://127.0.0.1:8000`.
-
-Build the frontend for production:
+Start the development server:
 
 ```powershell
-npm.cmd run build
+npm run dev
 ```
 
-Preview the production build locally:
+Open the local URL printed by Vite, normally `http://localhost:5173`.
+
+### 5. Build the frontend
+
+From the `frontend` directory:
 
 ```powershell
-npm.cmd run preview
+npm run build
 ```
 
-## Main application pages
+To preview the production build locally:
 
-| Page | Purpose |
+```powershell
+npm run preview
+```
+
+## Database migrations
+
+Alembic manages database schema changes.
+
+The migration configuration is in `alembic.ini`, and migration scripts are in `backend/migrations/versions/`.
+
+For a configured PostgreSQL database:
+
+```powershell
+python -m alembic upgrade head
+```
+
+Check the current migration revision:
+
+```powershell
+python -m alembic current
+```
+
+Check whether model definitions and migration history are synchronized:
+
+```powershell
+python -m alembic check
+```
+
+For Neon, configure:
+- `DATABASE_URL` with the pooled connection string for application traffic.
+- `DATABASE_URL_UNPOOLED` with the direct connection string for migrations.
+
+Do not run schema creation automatically in production. Set `AUTO_CREATE_TABLES=false` and apply migrations explicitly.
+
+## Authentication
+
+The application uses administrator authentication configured through environment variables.
+
+The login endpoint issues:
+- Access token: 30 minutes
+- Refresh token: 7 days
+
+Protected write requests require:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+The frontend stores the current session tokens in `sessionStorage`, refreshes access tokens when appropriate, and clears the session when refresh fails.
+
+Authentication endpoints:
+
+| Endpoint | Purpose |
 |---|---|
-| Overview | High-level workspace health and recent activity |
-| Agents | Registered agents, execution health, and prompt execution |
-| Datasets | Dataset and test-case management |
-| Evaluations | Run benchmarks and inspect per-case results |
-| Analytics | Reliability, evaluation, and execution metrics |
-| Executions | Search and inspect persisted agent executions |
-| Traces | Inspect chronological execution lifecycle events |
+| `POST /api/auth/login` | Authenticate administrator |
+| `POST /api/auth/refresh` | Issue a new access token |
+| `GET /api/auth/me` | Return the authenticated administrator |
+
+Use strong, unique production credentials and a randomly generated JWT signing secret. Do not put secrets in frontend environment variables.
 
 ## API overview
 
-The interactive Swagger documentation at `/docs` is the authoritative, up-to-date API reference. The principal route groups include:
+The interactive API documentation at `/docs` is the authoritative reference for route parameters and request/response schemas.
 
-| Route | Purpose |
+| Route group | Purpose |
 |---|---|
-| `/api/health` | Backend health check |
-| `/api/agents/` | List registered agents |
-| `/api/agents/{agent_name}/execute` | Execute an agent with a prompt |
-| `/api/agents/executions` | Retrieve execution history |
-| `/api/agents/executions/{execution_id}` | Retrieve an execution and its trace |
-| `/api/agents/metrics` | Overall agent execution metrics |
-| `/api/agents/metrics/by-agent` | Execution metrics grouped by agent |
-| `/api/agents/metrics/recent` | Recent agent executions |
+| `/api/auth/` | Administrator authentication |
+| `/api/health` | Backend and database health |
+| `/api/agents/` | Agent registry and execution |
 | `/api/datasets/` | Dataset management |
 | `/api/test-cases/` | Test-case management |
-| `/api/evaluations/` | Evaluation history and evaluation creation |
-| `/api/evaluations/agent` | Run an agent-driven dataset evaluation |
-| `/api/evaluations/{evaluation_id}/results` | Retrieve detailed per-case evaluation results |
-| `/api/evaluations/metrics/overview` | Evaluation summary metrics |
-| `/api/evaluations/metrics/evaluators` | Evaluator strategy comparison |
-| `/api/evaluations/metrics/datasets` | Dataset performance metrics |
-| `/api/evaluations/metrics/reliability` | Accuracy trend, category performance, latency/accuracy, and agent reliability data |
+| `/api/evaluations/` | Evaluation runs, results, and metrics |
+| `/api/schedules/` | Scheduled benchmark management |
 
-Some routes accept path parameters or query parameters. Use `/docs` to inspect their exact request and response schemas.
+## Testing
 
-## Running tests
-
-Run the backend test suite from the project root:
+Run the backend test suite from the repository root:
 
 ```powershell
-python -m pytest tests -v
+python -m pytest tests -q
 ```
 
-## Evaluation workflow
+Run a focused Mock Support Agent test:
 
-A typical agent benchmarking workflow is:
+```powershell
+python -m pytest tests/test_mock_agent.py -q
+```
 
-1. Create test cases with prompts, expected outputs, and categories.
-2. Group the test cases into a dataset.
-3. Select a registered agent and an evaluation strategy.
-4. Run an agent-driven evaluation against the dataset.
-5. Inspect the evaluation summary and individual case results.
-6. Follow a linked execution ID to inspect the agent input, output, metadata, and trace.
-7. Review analytics to identify quality and reliability gaps.
+Build the frontend:
 
-## Data and configuration notes
+```powershell
+cd frontend
+npm run build
+```
 
-- SQLite is used for local development and persistence.
-- The local SQLite database is generated by the application and is excluded from version control.
-- Local environment files such as `.env` must not be committed.
-- The mock agent provides deterministic responses for repeatable development and test workflows.
-- Latency analytics only include evaluation results that have a linked agent execution.
+The completed local verification for this release included **81 passing backend tests** and a successful Vite production build.
 
-## Current scope and roadmap
+## Production deployment
 
-The current implementation focuses on the evaluation and observability foundation. Potential next improvements include:
+The application is deployed using:
 
-- Additional realistic benchmark datasets across all supported categories.
-- Multiple agent implementations and provider integrations.
-- Repeated benchmark runs to measure response consistency.
-- Regression detection when evaluation quality drops.
-- More detailed latency distributions and percentile metrics.
-- Further deployment and production-readiness improvements.
+| Component | Platform |
+|---|---|
+| Frontend | Vercel |
+| Backend API | Render |
+| PostgreSQL database | Neon |
 
-## Contributing
+### Backend environment configuration
 
-1. Create a focused change.
-2. Run the backend tests.
-3. Build the frontend.
-4. Review the Git diff and ensure local databases, virtual environments, secrets, and generated files are not included.
-5. Submit changes with a clear commit message.
+Configure the following variables in the backend hosting environment:
+
+```env
+DATABASE_URL=<pooled-postgresql-connection-string>
+DATABASE_URL_UNPOOLED=<direct-postgresql-connection-string>
+AUTO_CREATE_TABLES=false
+ENABLE_SCHEDULER=false
+ADMIN_USERNAME=<administrator-username>
+ADMIN_PASSWORD=<strong-administrator-password>
+JWT_SECRET_KEY=<random-secret-at-least-32-characters>
+CORS_ALLOWED_ORIGINS=<deployed-frontend-origin>
+```
+
+The backend production entry point is:
+
+```powershell
+uvicorn backend.app.secure_main:app --host 0.0.0.0 --port 8000
+```
+
+Apply database migrations as a deployment/release step:
+
+```powershell
+python -m alembic upgrade head
+```
+
+### Frontend environment configuration
+
+Set the frontend environment variable in Vercel:
+
+```env
+VITE_API_BASE_URL=https://agent-reliability-lab-api.onrender.com/api
+```
+
+Only public configuration belongs in frontend environment variables. Never expose database credentials, administrator passwords, or JWT signing secrets to the browser.
+
+### Scheduled benchmark worker
+
+The scheduler is disabled in the current production API configuration using `ENABLE_SCHEDULER=false`.
+
+The scheduler loop currently runs inside the API application process when enabled. For production scheduling, use a dedicated worker or another single-instance execution arrangement. Do not enable the scheduler on multiple API instances without coordination, because the same due schedule could be processed more than once.
+
+## Security and operational notes
+
+- Keep `.env` files out of version control.
+- Use HTTPS for deployed frontend and backend traffic.
+- Use a strong administrator password and JWT secret.
+- Keep database credentials exclusively in backend hosting configuration.
+- Use Alembic migrations for production schema changes.
+- Restrict CORS to the actual frontend origin.
+- The current JWT refresh implementation is stateless. Token rotation and server-side session revocation are potential future hardening improvements.
+- The included Mock Support Agent is deterministic and intended for evaluation workflow development, not as a customer-facing production support model.
+- Render free instances may sleep after inactivity. The frontend health-check flow accounts for backend startup delays.
+
+## Current project status
+
+The core evaluation and observability platform is implemented and deployed.
+
+Completed capabilities include:
+- Agent execution and persistence
+- Dataset and test-case management
+- Evaluation strategies and benchmark reports
+- Execution history and trace inspection
+- Reliability analytics
+- Regression comparison and quality gates
+- JWT administrator authentication
+- Scheduled benchmark management
+- PostgreSQL persistence and Alembic migrations
+- Production frontend and backend deployments
+
+Potential future enhancements include:
+- Additional real LLM/provider integrations
+- More benchmark datasets and agent implementations
+- Repeated-run consistency analysis
+- Dedicated production scheduler worker
+- Refresh-token rotation and revocation
+- More advanced latency and reliability metrics
 
 ## License
 
