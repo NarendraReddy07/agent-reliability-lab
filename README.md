@@ -136,7 +136,6 @@ agent-reliability-lab/
 │   │   ├── core/
 │   │   ├── schemas/
 │   │   ├── services/
-│   │   ├── migrations/
 │   │   ├── agents/
 │   │   ├── database.py
 │   │   ├── main.py
@@ -144,6 +143,7 @@ agent-reliability-lab/
 │   │   ├── models.py
 │   │   ├── scheduled_models.py
 │   │   └── scheduler.py
+|   |── migrations
 │   └── requirements.txt
 ├── frontend/
 │   ├── public/
