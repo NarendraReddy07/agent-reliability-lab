@@ -6,6 +6,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 from dotenv import load_dotenv
 from fastapi import HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
@@ -287,4 +288,26 @@ class WorkspaceAuthenticationMiddleware(BaseHTTPMiddleware):
             return JSONResponse({"detail":"Session expired or invalid. Please sign in again."}, status_code=401)
         finally: db.close()
 
+# Register authentication first. Starlette places subsequently added
+# middleware outside earlier middleware, so CORS will handle preflight requests
+# and attach CORS headers to authentication error responses.
 app.add_middleware(WorkspaceAuthenticationMiddleware)
+
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "https://agent-reliability-lab-plum.vercel.app,"
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:4173,http://127.0.0.1:4173",
+    ).split(",")
+    if origin.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)

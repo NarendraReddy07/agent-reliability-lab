@@ -3,7 +3,6 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from backend.app.api.agents import router as agents_router
@@ -11,14 +10,18 @@ from backend.app.api.datasets import router as datasets_router
 from backend.app.api.evaluations import router as evaluations_router
 from backend.app.api.schedules import router as schedules_router
 from backend.app.api.test_cases import router as test_cases_router
-from backend.app.database import Base, engine
+
+from backend.app.database import Base, engine, SessionLocal
 from backend.app import models  # noqa: F401
 from backend.app import scheduled_models  # noqa: F401
 from backend.app import auth_models  # noqa: F401
+
 from backend.app.tenancy import install_tenant_events
-from backend.app.database import SessionLocal
-install_tenant_events(SessionLocal.class_)
 from backend.app.scheduler import benchmark_scheduler_loop
+
+
+# Install tenant ownership events.
+install_tenant_events(SessionLocal.class_)
 
 
 # Local development and tests retain automatic table creation.
@@ -32,6 +35,7 @@ if auto_create_tables:
     Base.metadata.create_all(bind=engine)
 
 
+# Enable or disable the background benchmark scheduler.
 scheduler_enabled = (
     os.getenv("ENABLE_SCHEDULER", "true").strip().lower()
     in {"1", "true", "yes", "on"}
@@ -52,12 +56,15 @@ async def lifespan(app: FastAPI):
     finally:
         if scheduler_task is not None:
             scheduler_task.cancel()
+
             try:
                 await scheduler_task
             except asyncio.CancelledError:
                 pass
 
 
+# Base FastAPI application.
+# Authentication and CORS middleware are configured in secure_main.py.
 app = FastAPI(
     title="Agent Reliability Lab",
     description="AI Agent Evaluation and Observability Platform",
@@ -65,24 +72,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-allowed_origins = [
-    origin.strip()
-    for origin in os.getenv(
-        "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,"
-        "http://localhost:4173,http://127.0.0.1:4173",
-    ).split(",")
-    if origin.strip()
-]
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
+# Register application routers.
 app.include_router(test_cases_router)
 app.include_router(datasets_router)
 app.include_router(evaluations_router)
