@@ -1,6 +1,5 @@
-import hashlib, logging, os, secrets, smtplib, uuid
+import hashlib, json, logging, os, secrets, urllib.error, urllib.request, uuid
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 
 import jwt
 from argon2 import PasswordHasher
@@ -57,19 +56,50 @@ def token_hash(value):
 
 
 def send_verification_email(email, token):
-    host = os.getenv("SMTP_HOST")
-    if not host:
-        raise RuntimeError("Email delivery is not configured. Set SMTP_HOST and SMTP_FROM_EMAIL.")
-    message = EmailMessage()
-    message["Subject"] = "Verify your Agent Reliability Lab account"
-    message["From"] = os.getenv("SMTP_FROM_EMAIL")
-    message["To"] = email
-    url = os.getenv("PUBLIC_APP_URL", "http://localhost:5173") + "/verify-email?token=" + token
-    message.set_content(f"Verify your email address using this link (expires in 30 minutes):\n{url}\n\nIf you did not create this account, ignore this message.")
-    with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as smtp:
-        if os.getenv("SMTP_USE_TLS", "true").lower() == "true": smtp.starttls()
-        if os.getenv("SMTP_USERNAME"): smtp.login(os.getenv("SMTP_USERNAME"), os.getenv("SMTP_PASSWORD", ""))
-        smtp.send_message(message)
+    """Send verification email through Resend's HTTPS API.
+
+    Render's free instances cannot make outbound SMTP connections, so email
+    delivery intentionally uses HTTPS on port 443 instead of SMTP.
+    """
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    sender = os.getenv("EMAIL_FROM", "").strip()
+    if not api_key or not sender:
+        raise RuntimeError("Email delivery is not configured. Set RESEND_API_KEY and EMAIL_FROM.")
+
+    app_url = os.getenv("PUBLIC_APP_URL", "http://localhost:5173").rstrip("/")
+    verification_url = f"{app_url}/verify-email?token={token}"
+    payload = {
+        "from": sender,
+        "to": [email],
+        "subject": "Verify your Agent Reliability Lab account",
+        "text": (
+            "Verify your email address using this link (expires in 30 minutes):\n"
+            f"{verification_url}\n\n"
+            "If you did not create this account, ignore this message."
+        ),
+    }
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "Agent-Reliability-Lab/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            if not 200 <= response.status < 300:
+                raise RuntimeError(f"Email provider returned HTTP {response.status}.")
+    except urllib.error.HTTPError as exc:
+        # Do not log provider response bodies or credentials; they can contain
+        # account/provider details that should not be exposed to application logs.
+        raise RuntimeError(f"Email provider rejected the request (HTTP {exc.code}).") from None
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", None)
+        logger.warning("Email provider connection failed (%s)", type(reason).__name__ if reason else "network error")
+        raise RuntimeError("Email provider is temporarily unreachable.") from None
 
 
 def issue_access(user):
