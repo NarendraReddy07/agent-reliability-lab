@@ -472,3 +472,9 @@ Do not deploy the new frontend before the backend migration and SMTP configurati
 ### Release hardening still required
 
 This is the account/workspace foundation, not a claim that every item in the broader production checklist is complete. Before opening public registration on a production domain, add distributed login/registration rate limiting (shared across workers), password-reset UX and token flow, account deletion/export workflows, and operational email-delivery monitoring. The current backend exposes authenticated password change, but the settings screen has not yet been wired to it. Configure HTTPS at the hosting layer and review retention/privacy/legal notices before collecting real user data.
+
+
+I am leaving the default login credentials here because Authentication got COSTLY. Use those if you want to try this or to explore.
+
+Username / Email :- zoro.v.reddy@gmail.com
+Password :- Marchipoya@69
